@@ -26,6 +26,7 @@ from flask import (Flask, jsonify, render_template, request, send_file,
 
 import db
 import hosxp_gate
+import login_notify
 import privacy
 import queries
 import render
@@ -259,7 +260,20 @@ def _render_bypass():
 #: ต้องตั้ง IPD_SECRET_KEY (สุ่มยาว ๆ) ไม่งั้นหน้าในเครือข่ายปิด (503)
 hosxp_gate.init(app, fetch_one=lambda sql, args: db.fetch_one(sql, args), from_lan=lambda: _from_lan(),
                 secret_key=SECRET_KEY, cookie_name="ipd_session", title="IPD Dashboard",
-                enabled=os.getenv("IPD_HOSXP_LOGIN", "1") == "1", bypass=_render_bypass)
+                enabled=os.getenv("IPD_HOSXP_LOGIN", "1") == "1", bypass=_render_bypass,
+                events=lambda kind, user, ip: login_notify.record(kind, user, ip, via="hosxp",
+                                                                   admin=login_notify.listed_admin(user)),
+                client_ip=lambda: _client_ip())
+#: แจ้งเตือนการเข้าระบบเข้ากลุ่ม LINE (MOPH Notify) — ตั้งค่าที่ /notify (ปิดไว้เป็นค่าเริ่มต้น)
+#: เปิดหน้าตั้งค่าได้: ชื่อผู้ใช้ HOSxP ใน IPD_NOTIFY_ADMINS · เฉพาะเครื่องใน รพ. · เก็บค่าที่ IPD_DATA_DIR (ค่าเริ่มต้น ./data)
+def _hosxp_has(name):
+    row = db.fetch_one("select loginname as u from opduser where loginname = %s limit 1", (name,))
+    return str(row.get("u") or "") == name
+
+
+login_notify.init(app, data_dir=os.getenv("IPD_DATA_DIR") or os.path.join(os.path.dirname(os.path.abspath(__file__)), "data"),
+                  title="IPD Dashboard", current_user=hosxp_gate.current_user, from_lan=lambda: _from_lan(),
+                  admins=lambda: os.getenv("IPD_NOTIFY_ADMINS", ""), known_user=_hosxp_has)
 
 
 def _public_view():
