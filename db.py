@@ -32,7 +32,7 @@ DB_TIMEOUT = int(os.getenv("IPD_DB_TIMEOUT", "60"))
 MODE = os.getenv("IPD_DB_MODE") or ("direct" if DB_PASS else "ssh")
 
 
-def _fetch_direct(sql):
+def _fetch_direct(sql, args=None):
     import pymysql
 
     conn = pymysql.connect(
@@ -50,10 +50,18 @@ def _fetch_direct(sql):
     )
     try:
         with conn.cursor() as cur:
-            cur.execute(sql)
+            cur.execute(sql, args)
             return cur.fetchall()
     finally:
         conn.close()
+
+
+def _bind(sql, args):
+    """แทนค่าพารามิเตอร์ (escape แบบ pymysql) สำหรับโหมด ssh ที่ส่ง SQL เป็นข้อความ"""
+    if not args:
+        return sql
+    from pymysql.converters import escape_item
+    return sql % tuple(escape_item(a, "utf8") for a in args)
 
 
 def _fetch_ssh(sql):
@@ -87,13 +95,13 @@ def _fetch_ssh(sql):
     return rows
 
 
-def fetch(sql):
-    rows = _fetch_direct(sql) if MODE == "direct" else _fetch_ssh(sql)
+def fetch(sql, args=None):
+    rows = _fetch_direct(sql, args) if MODE == "direct" else _fetch_ssh(_bind(sql, args))
     return [{k: _clean(v) for k, v in r.items()} for r in rows]
 
 
-def fetch_one(sql):
-    rows = fetch(sql)
+def fetch_one(sql, args=None):
+    rows = fetch(sql, args)
     return rows[0] if rows else {}
 
 
