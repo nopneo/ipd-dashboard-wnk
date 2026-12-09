@@ -486,10 +486,121 @@
     </section>
   </div>
 
+  <!-- ============================== 13. รายได้ | 14. ค่าห้องพิเศษ -->
+  {% set rv = d.revenue %}
+  {% macro baht(v) %}{{ '{:,.0f}'.format(v) }}{% endmacro %}
+  {% if rv %}
+  <div class="row c2">
+
+    <section class="block">
+      <header><span class="no">13</span>
+        <span><span class="t">Revenue</span>
+        <span class="st">รายได้ผู้ป่วยใน (บาท) · รายการที่คิดในช่วงที่เลือก · {{ rv.an_n }} ราย</span></span></header>
+      <div class="body">
+        <div class="qgrid">
+          <div class="qt rw"><div class="l">รายได้รวม</div>
+            <div class="v">{{ baht(rv.total) }}<span class="u">บาท</span></div>
+            <div class="p">ทุกหมวดรายได้ของผู้ป่วยใน</div></div>
+          <div class="qt"><div class="l">เฉลี่ยต่อราย</div>
+            <div class="v">{{ baht(rv.per_an) }}<span class="u">บาท/AN</span></div>
+            <div class="p">รายได้รวม ÷ ผู้ป่วยที่มีรายการคิดเงิน</div></div>
+          <div class="qt"><div class="l">เฉลี่ยต่อวันนอน</div>
+            <div class="v">{{ baht(rv.per_day) }}<span class="u">บาท/วัน</span></div>
+            <div class="p">รายได้รวม ÷ วันนอนรวม {{ '{:,}'.format(dq.patient_days | int) }} วัน</div></div>
+        </div>
+        <div class="rv3" style="margin-top:12px">
+          <div class="c1">
+            <div class="mini-h">📊 ตามหมวดรายได้</div>
+            <div style="display:flex;flex-direction:column;align-items:center;gap:8px">
+              {{ donut(rv['items'], '', '', 96) }}
+              <div class="legend wide">
+                {% for it in rv['items'] %}
+                <div class="li"><span class="dot" style="background:{{ it.color }}"></span>
+                  <span class="nm" title="{{ it.label }}">{{ it.label }}</span>
+                  <span class="vl">{{ baht(it.value) }}</span>
+                  <span class="pc">({{ it.pct }}%)</span></div>
+                {% endfor %}
+              </div>
+            </div>
+          </div>
+          <div class="c2">
+            <div class="mini-h">💳 ตามผู้จ่ายเงิน</div>
+            <div style="display:flex;flex-direction:column;align-items:center;gap:8px">
+              {{ donut(rv.payers, '', '', 96) }}
+              <div class="legend wide">
+                {% for it in rv.payers %}
+                <div class="li"><span class="dot" style="background:{{ it.color }}"></span>
+                  <span class="nm" title="{{ it.label }}">{{ it.label }}</span>
+                  <span class="vl">{{ baht(it.value) }}</span>
+                  <span class="pc">({{ it.pct }}%)</span></div>
+                {% endfor %}
+              </div>
+            </div>
+          </div>
+          <div class="cm">
+            <div class="mini-h">📅 รายเดือน</div>
+            <div class="hbars">
+              {% for m in rv.months %}
+              <div class="hb">
+                <span class="nm">{{ m.label }}</span>
+                <span class="bar">
+                  <span class="track"><span class="fill" style="width:{{ m.bar }}%"></span></span>
+                  <span class="vl" style="width:72px">{{ baht(m.total) }}</span>
+                </span>
+              </div>
+              {% endfor %}
+            </div>
+          </div>
+        </div>
+      </div>
+    </section>
+
+    <section class="block">
+      <header><span class="no">14</span>
+        <span><span class="t">Room Charge</span>
+        <span class="st">ค่าห้อง / ค่าห้องพิเศษส่วนเกิน (เก็บแยก)</span></span></header>
+      <div class="body">
+        <div class="qgrid">
+          <div class="qt"><div class="l">ค่าห้องและอาหาร</div>
+            <div class="v">{{ baht(rv.room.value) }}<span class="u">บาท</span></div>
+            <div class="p">{{ rv.room.pct }}% ของรายได้รวม · หมวด {{ rv.codes_room }}</div></div>
+          <div class="qt rw"><div class="l">ค่าห้องพิเศษส่วนเกิน</div>
+            <div class="v">{{ baht(rv.special.value) }}<span class="u">บาท</span></div>
+            <div class="p">{{ rv.special.pct }}% ของรายได้รวม · หมวด {{ rv.codes_special }}</div></div>
+          <div class="qt"><div class="l">ผู้ป่วยห้องพิเศษ</div>
+            <div class="v">{{ rv.special.cases }}<span class="u">ราย</span></div>
+            <div class="p">{% if rv.special.hidden %}ซ่อนรายละเอียด (น้อยกว่า 5 ราย){% else %}{{ '{:,.0f}'.format(rv.special.nights) }} คืน · เฉลี่ย {{ baht(rv.special.avg_night) }} บาท/คืน{% endif %}</div></div>
+        </div>
+        {% if rv.special['items'] %}
+        <div class="mini-h" style="margin-top:12px">🛏 ตามชนิดห้องพิเศษ</div>
+        <div class="hbars">
+          {% for x in rv.special['items'] %}
+          <div class="hb">
+            <span class="nm" title="{{ x.label }}">{{ x.label }}</span>
+            <span class="bar">
+              <span class="track"><span class="fill" style="width:{{ x.bar }}%;background:#8b5cf6"></span></span>
+              <span class="vl">{{ baht(x.value) }}{% if x.cases is not none %} ({{ x.cases }} ราย){% endif %}</span>
+            </span>
+          </div>
+          {% endfor %}
+        </div>
+        {% else %}
+        <div class="note center">{{ 'ซ่อนรายละเอียดห้องพิเศษ (น้อยกว่า 5 ราย)' if rv.special.hidden else 'ไม่มีรายการค่าห้องพิเศษส่วนเกินในช่วงนี้' }}</div>
+        {% endif %}
+        <div class="note">ห้องพิเศษคิดเป็น <b>{{ rv.special.pct_of_room }}%</b> ของค่าห้องทั้งหมด (ปกติ + ส่วนเกิน)</div>
+      </div>
+    </section>
+  </div>
+  {% else %}
+  <div class="row"><section class="block"><div class="body">
+    <div class="note center">⚠️ ดึงข้อมูลรายได้ไม่ได้ — ตรวจตาราง opitemrece / income ของ HOSxP</div>
+  </div></section></div>
+  {% endif %}
+
   <!-- ============================================================ footer -->
   <div class="foot">
     <div class="src"><b>แหล่งข้อมูล (Data Source)</b> —
-      HOSxP: ipt / iptadm / ward / iptdiag / patient / pttype / dchstts · MariaDB</div>
+      HOSxP: ipt / iptadm / ward / iptdiag / patient / pttype / dchstts / opitemrece / income / paidst · MariaDB</div>
     <div class="tag">“ข้อมูลดี โรงพยาบาลดีขึ้น<br>ผู้ป่วยได้รับการดูแลที่ดีขึ้น”</div>
   </div>
   <div class="appinfo">
