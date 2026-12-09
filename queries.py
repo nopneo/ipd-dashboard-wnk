@@ -449,6 +449,145 @@ def readmission_by_dx(d1, d2, ward, limit=5):
     return {"items": items, "shown": sum(i["value"] for i in items), "more": len(rows) > limit}
 
 
+# ------------------------------------------------------ 13. รายได้ผู้ป่วยใน
+
+def _codes(env, default):
+    """รหัสหมวดรายได้จาก env (คั่นด้วยจุลภาค) — รับเฉพาะตัวอักษร/ตัวเลข 1-2 หลัก กันข้อความดิบลง SQL"""
+    raw = [c.strip() for c in os.getenv(env, default).split(",")]
+    ok = [c for c in raw if re.fullmatch(r"[0-9A-Za-z]{1,2}", c)]
+    return ok or [c.strip() for c in default.split(",")]
+
+
+#: หมวดรายได้ (opitemrece.income) — รหัสของแต่ละ รพ. ไม่เหมือนกัน ตั้งด้วย env ได้
+#: ค่าเริ่มต้น = รหัสมาตรฐาน HOSxP: 01 ค่าห้องและค่าอาหาร · 21 ค่าห้องพิเศษส่วนเกิน (เก็บแยกจากผู้ป่วย)
+INCOME_ROOM = _codes("IPD_INCOME_ROOM", "01")
+INCOME_SPECIAL = _codes("IPD_INCOME_SPECIAL", "21")
+
+
+def _in(codes):
+    return "(" + ",".join("'" + _q(c) + "'" for c in codes) + ")"
+
+
+def _income_label(name, code):
+    """ตัดเลขนำหน้าชื่อหมวด ('01 ค่าห้อง…' → 'ค่าห้อง…')"""
+    return re.sub(r"^\d+\s*", "", (name or "").strip()) or f"หมวด {code}"
+
+
+def revenue(d1, d2, ward, patient_days=0):
+    """รายได้ผู้ป่วยใน = ผลรวม opitemrece.sum_price ของรายการที่คิดในช่วงวันที่เลือก (rxdate) เฉพาะแถวที่มี AN
+
+    แยก: ตามหมวดรายได้ · ค่าห้อง (ปกติ) กับค่าห้องพิเศษส่วนเกิน (เก็บแยก) · ตามผู้จ่ายเงิน (paidst) · รายเดือน
+    นับเฉพาะ "จำนวนเงิน" ไม่มีข้อมูลรายคน
+    """
+    wc = _ward_cond(ward)
+    base = (f"o.rxdate between '{d1}' and '{d2}' and o.an is not null and o.an <> '' {wc}")
+
+    # อ่าน opitemrece รอบเดียว (ตารางใหญ่ ~1 วินาทีต่อรอบ) แล้วแตกเป็นหมวด/ผู้จ่าย/รายเดือนฝั่ง Python
+    cube = fetch(f"""
+        select o.income code, o.paidst, o.icode, date_format(o.rxdate,'%Y-%m') ym,
+               sum(o.sum_price) amt, sum(o.qty) qty
+        from opitemrece o join ipt i on i.an = o.an
+        where {base} group by o.income, o.paidst, o.icode, ym""")
+    # นับ AN ไม่ซ้ำ (บวกจากกลุ่มย่อยไม่ได้) — ROLLUP แถวสุดท้ายคือผู้ป่วยทั้งหมด
+    an_rows = fetch(f"""
+        select if(o.income in {_in(INCOME_SPECIAL)}, o.icode, '') k,
+               count(distinct o.an) an_n,
+               count(distinct if(o.income in {_in(INCOME_SPECIAL)}, o.an, null)) sp_an
+        from opitemrece o join ipt i on i.an = o.an
+        where {base} group by k with rollup""")
+    an_total = sp_an = 0
+    an_by_icode = {}
+    for r in an_rows:
+        if r["k"] is None:
+            an_total, sp_an = num(r["an_n"]), num(r["sp_an"])
+        elif r["k"]:
+            an_by_icode[r["k"]] = num(r["an_n"])
+
+    names = {r["income"]: r["name"] for r in fetch("select income, name from income")}
+    by_code, by_payer, by_month, sp_by_icode = {}, {}, {}, {}
+    room_amt = room_qty = sp_amt = sp_qty = 0.0
+    for r in cube:
+        amt, qty = num(r["amt"]), num(r["qty"])
+        by_code[r["code"]] = by_code.get(r["code"], 0) + amt
+        by_payer[r["paidst"]] = by_payer.get(r["paidst"], 0) + amt
+        m = by_month.setdefault(r["ym"], {"amt": 0, "room": 0, "sp": 0})
+        m["amt"] += amt
+        if r["code"] in INCOME_ROOM:
+            room_amt += amt
+            room_qty += qty
+            m["room"] += amt
+        if r["code"] in INCOME_SPECIAL:
+            sp_amt += amt
+            sp_qty += qty
+            m["sp"] += amt
+            x = sp_by_icode.setdefault(r["icode"], [0, 0])
+            x[0] += qty
+            x[1] += amt
+    total = sum(by_code.values())
+
+    palette = ["#1a73e8", "#22a06b", "#f6a609", "#8b5cf6", "#0ea5e9", "#e5484d"]
+    ranked = sorted(by_code.items(), key=lambda kv: -kv[1])
+    items = []
+    for idx, (code, v) in enumerate(ranked[:6]):
+        items.append({"label": _income_label(names.get(code), code), "code": code, "value": v,
+                      "pct": _pct(v, total), "color": palette[idx % len(palette)]})
+    other = total - sum(i["value"] for i in items)
+    if other > 0.5:
+        items.append({"label": "หมวดอื่น ๆ", "code": "-", "value": other,
+                      "pct": _pct(other, total), "color": "#94a3b8"})
+
+    # รายการค่าห้องพิเศษ แยกตามชนิดห้อง (nondrugitems.name)
+    sp_items = []
+    top_ic = sorted(sp_by_icode.items(), key=lambda kv: -kv[1][1])[:5]
+    nm = {}
+    if top_ic:
+        nm = {r["icode"]: r["name"] for r in fetch(
+            "select icode, name from nondrugitems where icode in ("
+            + ",".join("'" + _q(k) + "'" for k, _ in top_ic) + ")")}
+    for ic, (qty, amt) in top_ic:
+        sp_items.append({"label": nm.get(ic) or ic, "cases": an_by_icode.get(ic, 0),
+                         "qty": qty, "value": amt})
+    top = max((i["value"] for i in sp_items), default=1) or 1
+    for it in sp_items:
+        it["bar"] = _pct(it["value"], top)
+
+    # ตามผู้จ่ายเงิน (paidst) เช่น ลูกหนี้สิทธิ / ผู้ป่วยจ่ายเอง
+    pnames = {r["paidst"]: r["name"] for r in fetch("select paidst, name from paidst")}
+    payers = []
+    for idx, (code, v) in enumerate(sorted(by_payer.items(), key=lambda kv: -kv[1])):
+        payers.append({"label": pnames.get(code) or f"รหัส {code or '-'}", "value": v,
+                       "pct": _pct(v, total), "color": palette[idx % len(palette)]})
+
+    # แนวโน้มรายเดือน (ในช่วงที่เลือก): รายได้รวม / ค่าห้อง / ห้องพิเศษส่วนเกิน
+    a, b = date.fromisoformat(d1), date.fromisoformat(d2)
+    months, cur = [], a.replace(day=1)
+    while cur <= b:
+        r = by_month.get(cur.strftime("%Y-%m"), {})
+        months.append({"label": TH_MONTH[cur.month - 1], "total": r.get("amt", 0),
+                       "room": r.get("room", 0), "special": r.get("sp", 0)})
+        cur = (cur + timedelta(days=31)).replace(day=1)
+    mmax = max((m["total"] for m in months), default=0) or 1
+    for m in months:
+        m["bar"] = _pct(m["total"], mmax)
+        m["bar_sp"] = _pct(m["special"], mmax)
+
+    return {
+        "total": total,
+        "an_n": an_total,
+        "per_an": round(total / an_total) if an_total else 0,
+        "per_day": round(total / patient_days) if patient_days else 0,
+        "items": items,
+        "room": {"value": room_amt, "pct": _pct(room_amt, total)},
+        "special": {"value": sp_amt, "pct": _pct(sp_amt, total), "cases": sp_an,
+                    "nights": sp_qty, "avg_night": round(sp_amt / sp_qty) if sp_qty else 0,
+                    "pct_of_room": _pct(sp_amt, room_amt + sp_amt),
+                    "items": sp_items},
+        "payers": payers,
+        "months": months,
+        "codes_room": ",".join(INCOME_ROOM), "codes_special": ",".join(INCOME_SPECIAL),
+    }
+
+
 # ------------------------------------------------------ 10. Alert & Action
 
 def alerts(kpi, beds, los, wait, dch, dq=None, readmit=None):
@@ -521,6 +660,10 @@ def build(d1=None, d2=None, ward="all"):
     dch = discharge_planning(d1, d2, ward)
     dq = discharge_quality(d1, d2, ward, kpi["total_beds"])
     readmit = readmission_by_dx(d1, d2, ward)
+    try:
+        rev = revenue(d1, d2, ward, dq["patient_days"])
+    except Exception:                      # ตาราง/คอลัมน์รายได้ต่างจาก HOSxP มาตรฐาน — ไม่ให้ทั้งหน้าล่ม
+        rev = None
 
     data = {
         "generated_at": _thai_datetime(),
@@ -541,6 +684,7 @@ def build(d1=None, d2=None, ward="all"):
         "profile": patient_profile(d1, d2, ward),
         "quality": dq,
         "readmit": readmit,
+        "revenue": rev,
         "alerts": alerts(kpi, beds, los, wait, dch, dq, readmit),
     }
     if CACHE_TTL:

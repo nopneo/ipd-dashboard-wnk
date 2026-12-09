@@ -259,6 +259,15 @@ tr.tot .pp { background: rgba(255,255,255,.2); color: #fff; }
 .profile > div { border-radius: 20px; background: #faf8ff; border: 1.5px solid var(--line);
                  padding: 13px 14px; min-width: 0; }
 
+.rv3 { display: grid; grid-template-columns: 1.55fr 1fr; gap: 14px; align-items: start; }
+.rv3 > div { border-radius: 20px; background: #faf8ff; border: 1.5px solid var(--line);
+             padding: 13px 14px; min-width: 0; }
+.rv3 .c1 { grid-column: 1; grid-row: 1; }
+.rv3 .c2 { grid-column: 1; grid-row: 2; }
+.rv3 .cm { grid-column: 2; grid-row: 1 / span 2; }
+.legend.wide .nm { white-space: normal; overflow: visible; text-overflow: clip; }
+.legend.wide .vl { white-space: nowrap; }
+
 /* ------------------------------------------------------------ 10. alert */
 
 .lv { font-size: 16px; margin-right: 3px; }
@@ -325,6 +334,8 @@ tr.tot .pp { background: rgba(255,255,255,.2); color: #fff; }
   .kpi.occ { grid-column: 1 / -1; }
 
   .profile { grid-template-columns: 1fr; }
+  .rv3 { grid-template-columns: 1fr; }
+  .rv3 .c1, .rv3 .c2, .rv3 .cm { grid-column: 1; grid-row: auto; }
   .flow { flex-wrap: wrap; }
   .flow .step { flex: 1 1 30%; }
   .flow .arrow { display: none; }

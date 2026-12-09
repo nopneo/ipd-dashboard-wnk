@@ -81,4 +81,28 @@ def public_ctx(ctx):
     if isinstance(ra, dict) and ra.get("items"):
         items, hidden = _hide_small(ra["items"])
         c["readmit"] = dict(ra, items=items, shown=None if hidden else ra.get("shown"))
+    rv = ctx.get("revenue")
+    if isinstance(rv, dict) and rv.get("special"):
+        c["revenue"] = dict(rv, special=_hide_special(rv["special"]))
     return c
+
+
+def _hide_special(sp):
+    """ห้องพิเศษ: ชนิดห้องที่มี 1..MIN_CELL-1 ราย รวมเป็นช่องเดียว · ทั้งช่วงน้อยกว่า MIN_CELL ราย ซ่อนรายละเอียดทั้งหมด"""
+    cases = sp.get("cases") or 0
+    if 0 < cases < MIN_CELL:
+        return dict(sp, cases=f"<{MIN_CELL}", nights=None, avg_night=None, items=[], hidden=True)
+    keep, small_v, small_q = [], 0, 0
+    for it in sp.get("items") or []:
+        if 0 < (it.get("cases") or 0) < MIN_CELL:
+            small_v += it.get("value") or 0
+            small_q += it.get("qty") or 0
+        else:
+            keep.append(it)
+    if small_v:
+        keep.append({"label": f"ห้องพิเศษอื่น (น้อยกว่า {MIN_CELL} ราย)", "cases": None,
+                     "qty": small_q, "value": small_v, "bar": 0})
+    top = max((i["value"] for i in keep), default=1) or 1
+    for it in keep:
+        it["bar"] = _pct(it["value"], top)
+    return dict(sp, items=keep)
