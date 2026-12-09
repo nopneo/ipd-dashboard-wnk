@@ -4,6 +4,8 @@
 production:  gunicorn -b 127.0.0.1:5700 app:app หลัง Apache (sub-path เช่น /ipd/) — ห้ามเปิด 0.0.0.0
 """
 
+import hashlib
+import hmac
 import ipaddress
 import os
 import re
@@ -23,6 +25,7 @@ from flask import (Flask, jsonify, render_template, request, send_file,
                    url_for)
 
 import db
+import hosxp_gate
 import privacy
 import queries
 import render
@@ -230,6 +233,35 @@ def _from_lan():
     return any(ip in n for n in PRIVATE_NETS)
 
 
+SECRET_KEY = os.getenv("IPD_SECRET_KEY", "")
+RENDER_TTL = 180
+
+
+def _render_token():
+    """โทเคนอายุสั้นให้ chromium (ส่งออกไฟล์) เปิดหน้าเต็มได้โดยไม่ login — ลงนามด้วย IPD_SECRET_KEY ใช้ข้าม worker ได้"""
+    exp = str(int(time.time()) + RENDER_TTL)
+    return exp + "." + hmac.new(SECRET_KEY.encode(), b"render|" + exp.encode(), hashlib.sha256).hexdigest()
+
+
+def _render_bypass():
+    """ผ่านเฉพาะคำขอจากเครื่องตัวเองตรง ๆ (ไม่ผ่าน Apache = ไม่มี X-Forwarded-For) ที่ถือโทเคนถูกและยังไม่หมดอายุ"""
+    tok = request.args.get("rt", "")
+    if not SECRET_KEY or request.remote_addr not in ("127.0.0.1", "::1") or request.headers.get("X-Forwarded-For"):
+        return False
+    exp, _, sig = tok.partition(".")
+    if not exp.isdigit() or int(exp) < time.time():
+        return False
+    want = hmac.new(SECRET_KEY.encode(), b"render|" + exp.encode(), hashlib.sha256).hexdigest()
+    return hmac.compare_digest(want, sig)
+
+
+#: ใน รพ. ต้อง login ด้วยชื่อ/รหัส HOSxP ก่อนดูแดชบอร์ด (นอก รพ. เห็นหน้าสาธารณะตามเดิม) · IPD_HOSXP_LOGIN=0 เพื่อปิด
+#: ต้องตั้ง IPD_SECRET_KEY (สุ่มยาว ๆ) ไม่งั้นหน้าในเครือข่ายปิด (503)
+hosxp_gate.init(app, fetch_one=lambda sql, args: db.fetch_one(sql, args), from_lan=lambda: _from_lan(),
+                secret_key=SECRET_KEY, cookie_name="ipd_session", title="IPD Dashboard",
+                enabled=os.getenv("IPD_HOSXP_LOGIN", "1") == "1", bypass=_render_bypass)
+
+
 def _public_view():
     """คนนอก รพ. → ช่วงวันที่ปัดเป็นเดือนเต็ม และสถานะจำหน่ายช่องเล็กรวมเป็นช่องเดียว
     public=1 = บังคับโหมดสาธารณะ (ใช้ตอนส่งออกไฟล์ให้คนนอก เพราะ chromium เรียกหน้าเว็บจาก 127.0.0.1 ซึ่งนับเป็นคนใน)"""
@@ -253,6 +285,7 @@ def _view_data(d1, d2, ward, public):
 
 
 @app.route("/")
+@hosxp_gate.login_required
 def dashboard():
     d1, d2, ward, public = _view_params()
     return render_template("dashboard.html", d=_view_data(d1, d2, ward, public), public_view=public,
@@ -260,6 +293,7 @@ def dashboard():
 
 
 @app.route("/api/data.json")
+@hosxp_gate.login_required
 def api_data():
     d1, d2, ward, public = _view_params()
     return jsonify(_view_data(d1, d2, ward, public))
@@ -325,6 +359,7 @@ def _export_flag():
 
 
 @app.route("/export.<fmt>")
+@hosxp_gate.login_required
 def export(fmt):
     """ส่งออกหน้าแดชบอร์ดเป็นไฟล์ PNG / JPG / PDF ด้วย chromium headless
 
@@ -335,7 +370,7 @@ def export(fmt):
 
     d1, d2, ward, public = _view_params()
     qs = urllib.parse.urlencode({"d1": d1, "d2": d2, "ward": ward, "print": "1", **({"public": "1"} if public else {})})
-    url = f"http://127.0.0.1:{os.getenv('PORT', '5700')}/?{qs}"
+    url = f"http://127.0.0.1:{os.getenv('PORT', '5700')}/?{qs}&rt={_render_token()}"
 
     name = f"ipd_{d1}_{d2}{'' if ward == 'all' else '_ward' + ward}.{fmt}"
     cache_key = name + ("|public" if public else "")            # ไฟล์ของคนนอกต้องไม่ได้ฉบับเต็มจาก cache

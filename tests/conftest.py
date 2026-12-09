@@ -36,3 +36,9 @@ def client(fake_db):
     app_mod._export_cache._data.clear()
     app_mod.app.config["TESTING"] = True
     return app_mod.app.test_client()
+
+
+@pytest.fixture(autouse=True)
+def hosxp_gate_off(monkeypatch):
+    """เทสต์เดิมเปิดแดชบอร์ดโดยไม่ login — ปิดด่าน HOSxP ไว้ (tests/test_hosxp_gate.py เปิดเอง)"""
+    monkeypatch.setitem(app_mod.app.extensions["hosxp_gate"], "enabled", False)

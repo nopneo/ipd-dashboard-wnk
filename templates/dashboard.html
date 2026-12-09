@@ -59,6 +59,7 @@
 {% endmacro %}
 
 <body class="{{ 'print-mode' if print_mode }}">
+{% if not print_mode %}{% include "_hosxp_bar.html" %}{% endif %}
 
 <form class="toolbar" method="get">
   {#- เลือกช่วงด่วน: เดือนนี้ / ปีงบประมาณ (1 ต.ค. – 30 ก.ย.) — ลิงก์ธรรมดา ไม่ต้องใช้ JS · คง ward ที่เลือกไว้ -#}
